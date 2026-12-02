@@ -205,12 +205,13 @@ func NewAgwCollections(
 			ObjectFilter:    client.ObjectFilter(),
 		}, krtOptions.ToOptions("informer/Pods")...),
 
+		// Secret values are never included in controller debug snapshots.
 		Secrets: krt.WrapClient(
 			kclient.NewFiltered[*corev1.Secret](client, kubetypes.Filter{
 				FieldSelector: apiclient.SecretsFieldSelector,
 				ObjectFilter:  client.ObjectFilter(),
 			}),
-			krtOptions.ToOptions("informer/Secrets")...,
+			append(krtOptions.ToOptions("informer/Secrets"), krt.WithDebugging(nil))...,
 		),
 		ConfigMaps:          configMaps,
 		ClusterTrustBundles: clusterTrustBundles,

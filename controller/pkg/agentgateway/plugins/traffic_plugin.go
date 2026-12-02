@@ -631,6 +631,10 @@ func translateTrafficPolicyToAgw(
 		appendPolicy("apiKeyAuthentication")(processAPIKeyAuthenticationPolicy(ctx, traffic.APIKeyAuthentication, traffic.Phase, basePolicyName, policyName))
 	}
 
+	if traffic.GitHubWebhookAuthentication != nil {
+		appendPolicy("githubWebhookAuthentication")(processGitHubWebhookAuthenticationPolicy(ctx, traffic.GitHubWebhookAuthentication, basePolicyName, policyName))
+	}
+
 	if traffic.BasicAuthentication != nil {
 		appendPolicy("basicAuthentication")(processBasicAuthenticationPolicy(ctx, traffic.BasicAuthentication, traffic.Phase, basePolicyName, policyName))
 	}
@@ -1016,6 +1020,42 @@ func validateAPIKeyHash(keyHash string) error {
 		return fmt.Errorf("keyHash sha256 digest must decode to 32 bytes")
 	}
 	return nil
+}
+
+func processGitHubWebhookAuthenticationPolicy(
+	ctx PolicyCtx,
+	auth *agentgateway.GitHubWebhookAuthentication,
+	basePolicyName string,
+	policy types.NamespacedName,
+) (*api.Policy, error) {
+	config := &api.TrafficPolicySpec_GitHubWebhookAuthentication{
+		MaxBodyBytes: auth.MaxBodyBytes,
+	}
+
+	// Emit the filter even when the Secret is missing, invalid or empty. An empty
+	// signing key in xDS means deny; omitting the filter would allow unsigned requests.
+	var resolveErr error
+	ref := auth.SecretRef
+	if ref.Group != "" || (ref.Kind != "" && ref.Kind != "Secret") || ref.Key == nil || *ref.Key == "" {
+		resolveErr = errors.New("GitHub webhook authentication must reference a key in a Kubernetes Secret")
+	} else if data, key, err := ctx.ResolveCredentialKeyRef(ref, policy.Namespace, ""); err != nil {
+		resolveErr = errors.New("could not resolve the GitHub webhook signing Secret")
+	} else if len(data[key]) == 0 {
+		resolveErr = errors.New("GitHub webhook signing Secret key is missing or empty")
+	} else {
+		config.SigningKey = data[key]
+	}
+
+	return &api.Policy{
+		Key:  basePolicyName + ":githubWebhookAuthentication",
+		Name: TypedResourceFromName(wellknown.AgentgatewayPolicyGVK.Kind, policy),
+		Kind: &api.Policy_Traffic{
+			Traffic: &api.TrafficPolicySpec{
+				Phase: api.TrafficPolicySpec_ROUTE,
+				Kind:  &api.TrafficPolicySpec_GithubWebhookAuthentication{GithubWebhookAuthentication: config},
+			},
+		},
+	}, resolveErr
 }
 
 func processAPIKeyAuthenticationPolicy(

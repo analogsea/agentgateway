@@ -3245,6 +3245,14 @@ fn traffic_policy_from_proto(
 				)?,
 			}))
 		},
+		Some(tps::Kind::GithubWebhookAuthentication(auth)) => {
+			TrafficPolicy::GitHubWebhookAuthentication(RequestPolicy::single(
+				http::github_webhook::GitHubWebhookAuthentication::new(
+					auth.signing_key.clone(),
+					auth.max_body_bytes,
+				),
+			))
+		},
 		Some(tps::Kind::HostRewrite(hr)) => {
 			let mode = tps::host_rewrite::Mode::try_from(hr.mode)?;
 			TrafficPolicy::HostRewrite(match mode {
@@ -4235,6 +4243,7 @@ fn traffic_policy_kind_name(policy: &TrafficPolicy) -> &'static str {
 		TrafficPolicy::Oidc(_) => "oidc",
 		TrafficPolicy::BasicAuth(_) => "basicAuth",
 		TrafficPolicy::APIKey(_) => "apiKey",
+		TrafficPolicy::GitHubWebhookAuthentication(_) => "githubWebhookAuthentication",
 		TrafficPolicy::Budget(_) => "budget",
 		TrafficPolicy::Transformation(_) => "transformation",
 		TrafficPolicy::Csrf(_) => "csrf",

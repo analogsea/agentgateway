@@ -22,6 +22,7 @@ pub mod envoy_proto_common;
 pub mod expiring_cache;
 pub mod ext_authz;
 pub mod ext_proc;
+pub mod github_webhook;
 #[cfg(any(test, feature = "internal_benches"))]
 #[path = "normalize_tests.rs"]
 mod normalize_tests;
