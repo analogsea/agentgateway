@@ -232,12 +232,27 @@ pub fn apply_logging_policy_to_log(log: &mut RequestLog, lp: &frontend::LoggingP
 	}
 }
 
+async fn apply_local_request_rate_limit(
+	pol: &store::RoutePolicies,
+	c: &PolicyClient,
+	l: &mut RequestLog,
+	req: &mut Request,
+	rp: &mut ResponsePolicies,
+) -> Result<(), ProxyError> {
+	rp.llm_request_policies.local_rate_limit = pol
+		.local_rate_limit
+		.apply_selected("local rate limit", c, l, req, &mut rp.rate_limit_headers)
+		.await?;
+	Ok(())
+}
+
 async fn apply_request_policies(
 	pol: &store::RoutePolicies,
 	c: &PolicyClient,
 	l: &mut RequestLog,
 	req: &mut Request,
 	rp: &mut ResponsePolicies,
+	local_rate_limit_applied: bool,
 ) -> Result<Option<Arc<retry::Policy>>, ProxyError> {
 	// TODO we only need allow policies to be timeout-aware because we odn't have
 	// a unified timeout guard that applies during policy evalutation
@@ -327,10 +342,9 @@ async fn apply_request_policies(
 		.filter(|retry| retry.matches_request(req));
 	l.retry_backoff = route_retry.as_ref().and_then(|r| r.backoff);
 
-	rp.llm_request_policies.local_rate_limit = pol
-		.local_rate_limit
-		.apply_selected("local rate limit", c, l, req, &mut rp.rate_limit_headers)
-		.await?;
+	if !local_rate_limit_applied {
+		apply_local_request_rate_limit(pol, c, l, req, rp).await?;
+	}
 
 	rp.llm_request_policies.remote_rate_limit = pol
 		.remote_rate_limit
@@ -1068,11 +1082,16 @@ impl HTTPProxy {
 		route_policies.register_cel_expressions(log.cel.ctx());
 		let explicit_route_retry = !route_policies.retry.is_empty();
 
-		// Authenticate the original body before route transformations or CEL body reads.
-		if let Some(auth) = route_policies
+		// Apply the local header/IP limit before reading the signed body. Other
+		// routes keep their existing rate-limit order and authentication context.
+		let webhook_auth = route_policies
 			.github_webhook_auth
-			.select("GitHub webhook authentication", &req)
-		{
+			.select("GitHub webhook authentication", &req);
+		if let Some(auth) = &webhook_auth {
+			let client = self.policy_client().with_parent(&req);
+			apply_local_request_rate_limit(&route_policies, &client, log, &mut req, response_policies)
+				.await
+				.snapshot_on_err(log, &mut req)?;
 			let deadline = route_policies
 				.timeout
 				.select("timeout", &req)
@@ -1126,6 +1145,7 @@ impl HTTPProxy {
 			log,
 			&mut req,
 			response_policies,
+			webhook_auth.is_some(),
 		)
 		.await;
 		let route_retry = mcp::maybe_convert_mcp_error(route_retry, request_protocol, &mut req).await;

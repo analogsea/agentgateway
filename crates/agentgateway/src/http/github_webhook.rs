@@ -11,7 +11,7 @@ use crate::proxy::ProxyError;
 const SIGNATURE_HEADER: &str = "x-hub-signature-256";
 const DEFAULT_MAX_BODY_BYTES: u32 = 1024 * 1024;
 const MAX_BODY_BYTES: u32 = 25 * 1024 * 1024;
-const MAX_READ_TIME: Duration = Duration::from_secs(30);
+const MAX_READ_TIME: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -188,12 +188,15 @@ mod tests {
 	async fn xds_policy_enforces_separate_route_keys_before_forwarding() {
 		use ::http::{Method, StatusCode};
 		use agent_xds::{Handler, XdsResource, XdsUpdate};
+		use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 		use wiremock::matchers::method;
 		use wiremock::{Mock, MockServer, ResponseTemplate};
 
+		use crate::http::localratelimit::RateLimits;
 		use crate::proxy::request_builder::RequestBuilder;
+		use crate::store::RequestPolicy;
 		use crate::test_helpers::proxymock::{BIND_KEY, basic_route, setup_proxy_test, simple_bind};
-		use crate::types::agent::PathMatch;
+		use crate::types::agent::{PathMatch, TrafficPolicy};
 		use crate::types::proto::agent::{
 			self as proto, policy, policy_target, resource, traffic_policy_spec,
 		};
@@ -215,6 +218,18 @@ mod tests {
 			route.key = name.into();
 			route.name.name = name.into();
 			route.matches[0].path = PathMatch::Exact(path.into());
+			if name == "first" {
+				let limits = serde_json::from_value(serde_json::json!([
+					{"maxTokens": 3, "tokensPerFill": 1, "fillInterval": "1h", "key": "source.address"},
+					{"maxTokens": 3, "tokensPerFill": 1, "fillInterval": "1h"}
+				]))
+				.unwrap();
+				route
+					.inline_policies
+					.push(TrafficPolicy::LocalRateLimit(RequestPolicy::single(
+						RateLimits(limits),
+					)));
+			}
 			harness = harness.with_route(route);
 			let xds = proto::Policy {
 				key: name.into(),
@@ -279,6 +294,22 @@ mod tests {
 			let response = req.send(harness.serve_http(BIND_KEY)).await.unwrap();
 			assert_eq!(response.status(), expected);
 		}
+
+		// No request body is sent. If the proxy polls it, Hyper first sends
+		// 100 Continue. An exhausted local bucket must send 429 immediately.
+		let mut client = BufReader::new(harness.serve(BIND_KEY));
+		client.write_all(format!(
+			"POST /first HTTP/1.1\r\nHost: localhost\r\nX-Hub-Signature-256: {SIGNATURE}\r\nContent-Length: 13\r\nExpect: 100-continue\r\n\r\n"
+		).as_bytes()).await.unwrap();
+		let mut line = String::new();
+		tokio::time::timeout(Duration::from_secs(2), client.read_line(&mut line))
+			.await
+			.unwrap()
+			.unwrap();
+		assert!(
+			line.starts_with("HTTP/1.1 429 "),
+			"first response: {line:?}"
+		);
 
 		let requests = upstream.received_requests().await.unwrap();
 		assert_eq!(requests.len(), 2);
