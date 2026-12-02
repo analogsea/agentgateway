@@ -275,6 +275,7 @@ struct CopyBuf<'a, R: ?Sized, W: ?Sized> {
 	buf: Option<Bytes>,
 	metrics: &'a ConnectionResult,
 	amt: u64,
+	needs_flush: bool,
 }
 
 async fn copy_buf<'a, R, W>(
@@ -294,6 +295,7 @@ where
 		buf: None,
 		metrics,
 		amt: 0,
+		needs_flush: false,
 	}
 	.await
 }
@@ -313,7 +315,16 @@ where
 			let buffer = if let Some(buffer) = me.buf.take() {
 				buffer
 			} else {
-				ready!(Pin::new(&mut *me.reader).poll_bytes(cx))?
+				match Pin::new(&mut *me.reader).poll_bytes(cx) {
+					Poll::Ready(buffer) => buffer?,
+					Poll::Pending => {
+						if me.needs_flush {
+							ready!(AsyncWriteBuf::poll_flush(Pin::new(&mut *me.writer), cx))?;
+							me.needs_flush = false;
+						}
+						return Poll::Pending;
+					},
+				}
 			};
 			if buffer.is_empty() {
 				ready!(AsyncWriteBuf::poll_flush(Pin::new(&mut self.writer), cx))?;
@@ -342,6 +353,7 @@ where
 			} else {
 				me.metrics.increment_recv(i as u64);
 			}
+			self.needs_flush = true;
 			let old = self.amt;
 			self.amt += i as u64;
 
@@ -486,4 +498,74 @@ pub fn poll_read_buf<T: AsyncRead + ?Sized, B: BufMut>(
 	}
 
 	Poll::Ready(Ok(n))
+}
+
+#[cfg(test)]
+mod tests {
+	use std::task::Waker;
+
+	use super::*;
+
+	struct IdleReader(Option<Bytes>);
+
+	impl ResizeBufRead for IdleReader {
+		fn poll_bytes(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<Bytes>> {
+			self
+				.0
+				.take()
+				.map_or(Poll::Pending, |bytes| Poll::Ready(Ok(bytes)))
+		}
+
+		fn resize(self: Pin<&mut Self>, _: usize) {}
+	}
+
+	#[derive(Default)]
+	struct BufferedWriter {
+		pending: Bytes,
+		delivered: Bytes,
+		flushes: usize,
+	}
+
+	impl AsyncWriteBuf for BufferedWriter {
+		fn poll_write_buf(
+			mut self: Pin<&mut Self>,
+			_: &mut Context<'_>,
+			bytes: Bytes,
+		) -> Poll<io::Result<usize>> {
+			let size = bytes.len();
+			self.pending = bytes;
+			Poll::Ready(Ok(size))
+		}
+
+		fn poll_flush(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+			self.flushes += 1;
+			if self.flushes == 1 {
+				return Poll::Pending;
+			}
+			self.delivered = std::mem::take(&mut self.pending);
+			Poll::Ready(Ok(()))
+		}
+
+		fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+			Poll::Ready(Ok(()))
+		}
+	}
+
+	#[test]
+	fn flushes_buffered_output_when_reader_stays_idle() {
+		let expected = Bytes::from_static(b"buffered TLS output");
+		let mut reader = IdleReader(Some(expected.clone()));
+		let mut writer = BufferedWriter::default();
+		let mut context = Context::from_waker(Waker::noop());
+		let metrics = ConnectionResult {};
+
+		{
+			let mut copy = std::pin::pin!(copy_buf(&mut reader, &mut writer, &metrics, false));
+			assert!(copy.as_mut().poll(&mut context).is_pending());
+			assert!(copy.as_mut().poll(&mut context).is_pending());
+		}
+
+		assert_eq!(writer.flushes, 2);
+		assert_eq!(writer.delivered, expected);
+	}
 }
