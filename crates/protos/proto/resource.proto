@@ -995,6 +995,10 @@ message JWTValidationOptions {
 
 message TrafficPolicySpec {
   reserved 25;
+  message GitHubWebhookAuthentication {
+    bytes signing_key = 1;
+    optional uint32 max_body_bytes = 2;
+  }
   message RemoteRateLimit {
     string domain = 1;
     repeated Descriptor descriptors = 2;
@@ -1340,6 +1344,7 @@ message TrafficPolicySpec {
     Buffer buffer = 22;
     Delay delay = 23;
     Compression compression = 24;
+    GitHubWebhookAuthentication github_webhook_authentication = 26;
   }
 }
 

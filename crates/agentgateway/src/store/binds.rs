@@ -396,6 +396,7 @@ impl BackendPolicies {
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoutePolicies {
+	pub github_webhook_auth: RequestPolicy<http::github_webhook::GitHubWebhookAuthentication>,
 	pub local_rate_limit: RequestPolicy<http::localratelimit::RateLimits>,
 	pub remote_rate_limit: RequestPolicy<remoteratelimit::RemoteRateLimit>,
 	pub authorization: RequestPolicy<HTTPAuthorizationSet>,
@@ -1085,6 +1086,11 @@ impl Store {
 				},
 				TrafficPolicy::APIKey(p) => {
 					pol.api_key.merge_with_inheritance(p, lock_inheritance);
+				},
+				TrafficPolicy::GitHubWebhookAuthentication(p) => {
+					pol
+						.github_webhook_auth
+						.merge_with_inheritance(p, lock_inheritance);
 				},
 				TrafficPolicy::Budget(p) => {
 					pol.budget.merge_with_inheritance(p, lock_inheritance);

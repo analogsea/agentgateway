@@ -985,6 +985,17 @@ func (this *TrafficPolicySpec) UnmarshalJSON(b []byte) error {
 	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
 }
 
+// MarshalJSON is a custom marshaler for TrafficPolicySpec_GitHubWebhookAuthentication
+func (this *TrafficPolicySpec_GitHubWebhookAuthentication) MarshalJSON() ([]byte, error) {
+	str, err := ResourceMarshaler.MarshalToString(this)
+	return []byte(str), err
+}
+
+// UnmarshalJSON is a custom unmarshaler for TrafficPolicySpec_GitHubWebhookAuthentication
+func (this *TrafficPolicySpec_GitHubWebhookAuthentication) UnmarshalJSON(b []byte) error {
+	return ResourceUnmarshaler.Unmarshal(bytes.NewReader(b), this)
+}
+
 // MarshalJSON is a custom marshaler for TrafficPolicySpec_RemoteRateLimit
 func (this *TrafficPolicySpec_RemoteRateLimit) MarshalJSON() ([]byte, error) {
 	str, err := ResourceMarshaler.MarshalToString(this)

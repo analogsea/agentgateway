@@ -1068,6 +1068,22 @@ impl HTTPProxy {
 		route_policies.register_cel_expressions(log.cel.ctx());
 		let explicit_route_retry = !route_policies.retry.is_empty();
 
+		// Authenticate the original body before route transformations or CEL body reads.
+		if let Some(auth) = route_policies
+			.github_webhook_auth
+			.select("GitHub webhook authentication", &req)
+		{
+			let deadline = route_policies
+				.timeout
+				.select("timeout", &req)
+				.and_then(|timeout| timeout.request_timeout)
+				.map(|timeout| log.start.as_instant() + timeout);
+			auth
+				.verify(&mut req, deadline)
+				.await
+				.snapshot_on_err(log, &mut req)?;
+		}
+
 		// Resolve early so request policies can use the backend protocol. Defer any
 		// error because backendless policies such as redirects and direct responses
 		// must still be allowed to terminate the request successfully.

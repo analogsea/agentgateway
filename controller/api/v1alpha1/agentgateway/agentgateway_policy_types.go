@@ -71,6 +71,7 @@ type AgentgatewayPolicyList struct {
 // +kubebuilder:validation:XValidation:rule="has(self.targetSelectors) && has(self.traffic) && has(self.traffic.phase) && self.traffic.phase == 'PreRouting' ? self.targetSelectors.all(t, t.kind in ['Gateway', 'ListenerSet']) : true",message="the 'traffic.phase=PreRouting' field can only target a Gateway or ListenerSet"
 // +kubebuilder:validation:XValidation:rule="!has(self.targetRefs) || self.targetRefs.all(t, t.kind != 'Service' || !has(t.sectionName) || (int(t.sectionName) >= 1 && int(t.sectionName) <= 65535))",message="Service sectionName must be a numeric port from 1 to 65535"
 // +kubebuilder:validation:XValidation:rule="!has(self.targetSelectors) || self.targetSelectors.all(t, t.kind != 'Service' || !has(t.sectionName) || (int(t.sectionName) >= 1 && int(t.sectionName) <= 65535))",message="Service sectionName must be a numeric port from 1 to 65535"
+// +kubebuilder:validation:XValidation:rule="!has(self.traffic) || !has(self.traffic.githubWebhookAuthentication) || (has(self.targetRefs) && self.targetRefs.all(t, t.kind == 'HTTPRoute'))",message="githubWebhookAuthentication requires explicit HTTPRoute targetRefs"
 type AgentgatewayPolicySpec struct {
 	// Target resources to attach the
 	// policy to.
@@ -1145,6 +1146,10 @@ type Traffic struct {
 	// +optional
 	APIKeyAuthentication *APIKeyAuthentication `json:"apiKeyAuthentication,omitempty"`
 
+	// Verifies GitHub's X-Hub-Signature-256 against the original request body.
+	// +optional
+	GitHubWebhookAuthentication *GitHubWebhookAuthentication `json:"githubWebhookAuthentication,omitempty"`
+
 	// Sends a direct response to the
 	// client.
 	// +optional
@@ -1517,6 +1522,21 @@ const (
 	// Warning: this allows requests without a valid API key!
 	APIKeyAuthenticationModePermissive APIKeyAuthenticationMode = "Permissive"
 )
+
+// GitHubWebhookAuthentication verifies the request before it is sent to the backend.
+type GitHubWebhookAuthentication struct {
+	// SecretRef selects the signing key in a Secret in the policy's namespace.
+	// +kubebuilder:validation:XValidation:rule="(!has(self.group) || self.group == '') && (!has(self.kind) || self.kind in ['', 'Secret']) && has(self.key)",message="secretRef must select a key in a core Secret"
+	// +required
+	SecretRef LocalSecretKeyRef `json:"secretRef"`
+
+	// MaxBodyBytes is the largest request body that can be verified. Larger requests receive HTTP 413.
+	// +kubebuilder:default=1048576
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=26214400
+	// +optional
+	MaxBodyBytes *uint32 `json:"maxBodyBytes,omitempty"`
+}
 
 // +kubebuilder:validation:ExactlyOneOf=secretRef;secretSelector;configMapSelector
 type APIKeyAuthentication struct {

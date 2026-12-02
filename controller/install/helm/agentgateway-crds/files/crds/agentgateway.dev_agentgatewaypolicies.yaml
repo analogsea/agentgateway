@@ -11892,6 +11892,57 @@ spec:
                     - message: conditional cannot be set with any other field
                       rule: 'has(self.conditional) ? [has(self.backendRef),has(self.failureMode),has(self.metadataContext),has(self.processingOptions),has(self.requestAttributes),has(self.responseAttributes),has(self.url)].filter(x,x==true).size()
                         == 0 : true'
+                  githubWebhookAuthentication:
+                    description: Verifies GitHub's X-Hub-Signature-256 against the
+                      original request body.
+                    properties:
+                      maxBodyBytes:
+                        default: 1048576
+                        description: MaxBodyBytes is the largest request body that
+                          can be verified. Larger requests receive HTTP 413.
+                        format: int32
+                        maximum: 26214400
+                        minimum: 1
+                        type: integer
+                      secretRef:
+                        description: SecretRef selects the signing key in a Secret
+                          in the policy's namespace.
+                        properties:
+                          group:
+                            description: API group of the referenced credential; empty
+                              selects the core API group
+                            type: string
+                          key:
+                            description: Key in the referenced Secret. If omitted,
+                              a location-specific default is used
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                          kind:
+                            description: Kind of the referenced credential; empty
+                              defaults to `Secret`
+                            type: string
+                          name:
+                            description: Name of the referenced credential
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                        x-kubernetes-map-type: atomic
+                        x-kubernetes-validations:
+                        - message: secretRef must select a key in a core Secret
+                          rule: (!has(self.group) || self.group == '') && (!has(self.kind)
+                            || self.kind in ['', 'Secret']) && has(self.key)
+                        - message: custom credential refs must set both group and
+                            kind
+                          rule: '(!has(self.group) || size(self.group) == 0) ? (!has(self.kind)
+                            || size(self.kind) == 0 || self.kind == ''Secret'') :
+                            (has(self.kind) && size(self.kind) > 0)'
+                    required:
+                    - secretRef
+                    type: object
                   headerModifiers:
                     description: Request and response header modification policy.
                     properties:
@@ -13582,7 +13633,7 @@ spec:
                 - message: phase PreRouting only supports extAuth, authorization,
                     transformation, extProc, jwtAuthentication, basicAuthentication,
                     apiKeyAuthentication and cors
-                  rule: 'has(self.phase) && self.phase == ''PreRouting'' ? [has(self.buffer),has(self.compression),has(self.csrf),has(self.delay),has(self.directResponse),has(self.headerModifiers),has(self.hostRewrite),has(self.rateLimit),has(self.retry),has(self.timeouts)].filter(x,x==true).size()
+                  rule: 'has(self.phase) && self.phase == ''PreRouting'' ? [has(self.buffer),has(self.compression),has(self.csrf),has(self.delay),has(self.directResponse),has(self.githubWebhookAuthentication),has(self.headerModifiers),has(self.hostRewrite),has(self.rateLimit),has(self.retry),has(self.timeouts)].filter(x,x==true).size()
                     == 0 : true'
             type: object
             x-kubernetes-validations:
@@ -13672,6 +13723,9 @@ spec:
               rule: '!has(self.targetSelectors) || self.targetSelectors.all(t, t.kind
                 != ''Service'' || !has(t.sectionName) || (int(t.sectionName) >= 1
                 && int(t.sectionName) <= 65535))'
+            - message: githubWebhookAuthentication requires explicit HTTPRoute targetRefs
+              rule: '!has(self.traffic) || !has(self.traffic.githubWebhookAuthentication)
+                || (has(self.targetRefs) && self.targetRefs.all(t, t.kind == ''HTTPRoute''))'
             - message: exactly one of the fields in [targetRefs targetSelectors] must
                 be set
               rule: (has(self.targetRefs)?1:0)+(has(self.targetSelectors)?1:0) ==
