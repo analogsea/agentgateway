@@ -24,15 +24,17 @@ spec:
 ```
 
 Keep the body and `X-Hub-Signature-256` unchanged before verification.
-Avoid Gateway-wide pre-routing policies that alter them or send them to an
-external processor. Retain the receiver's own signature check. The proxy
+Avoid Gateway-wide pre-routing policies that read, modify or forward the
+body or signature. Retain the receiver's own signature check. The proxy
 forwards the original request body to the receiver after verification.
 
 Missing, malformed, duplicate and invalid signatures receive HTTP 403.
 An unresolved or empty signing key also yields 403. Signature verification
 requires the whole body. The default limit is 1 MiB and the maximum
 configurable limit is 25 MiB. A signed upload over the configured byte limit
-receives HTTP 413. The proxy gives the upload up to 30 seconds, or the route's
+receives HTTP 413. Configure the local HTTP rate limit with headers or
+the source IP so it can reject excess requests before reading a body.
+The proxy gives the upload up to 10 seconds, or the route's
 request timeout if shorter. Flux receivers should retain source polling for
 changes from oversized deliveries.
 
